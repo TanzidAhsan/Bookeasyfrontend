@@ -67,7 +67,27 @@ beforeEach(() => {
     return json({ error: 'not found' }, 404);
   }));
 });
-afterEach(() => { cleanup(); localStorage.clear(); });
+afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); vi.unstubAllEnvs(); });
+
+test('a failed catalog request explains the problem and can be retried', async () => {
+  const user = userEvent.setup();
+  fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  render(<MemoryRouter><AuthProvider><Book /></AuthProvider></MemoryRouter>);
+
+  expect(await screen.findByRole('heading', { name: 'We couldn’t load doctor listings' })).toBeTruthy();
+  expect(screen.getByText('Unable to connect to BookEasy. Check your connection and try again.')).toBeTruthy();
+
+  await user.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('heading', { name: 'Find a doctor' })).toBeTruthy();
+});
+
+test('the booking summary explains how to start', async () => {
+  const user = userEvent.setup();
+  render(<MemoryRouter><AuthProvider><Book /></AuthProvider></MemoryRouter>);
+
+  expect(await screen.findByText('Start by choosing a specialty.')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Choose options above to continue' }).disabled).toBe(true);
+});
 
 test('a customer can walk through the booking flow', async () => {
   const user = userEvent.setup();
@@ -122,7 +142,17 @@ test('a visitor who is not logged in is asked to log in before confirming', asyn
   await user.click(within(screen.getByRole('region', { name: /Choose a service at Main chamber/ }))
     .getByRole('button', { name: /General Consultation/ }));
   await user.click(await screen.findByRole('button', { name: /Mon, 30 Nov 2026/ }));
-  expect(screen.getByRole('button', { name: 'Log in to confirm' }).disabled).toBe(false);
+  const continueButton = screen.getByRole('button', { name: 'Log in to finish booking' });
+  expect(continueButton.disabled).toBe(false);
+
+  await user.click(continueButton);
+  expect(JSON.parse(sessionStorage.getItem('bookeasy.draft'))).toMatchObject({
+    specialty: 'General Physician',
+    staffId: 7,
+    serviceId: 1,
+    chamberId: 9,
+    date: '2026-11-30',
+  });
 });
 
 test('category search filters the visible choices', async () => {
@@ -175,4 +205,33 @@ test('logging out clears a stale booking confirmation', async () => {
   await user.click(screen.getByRole('button', { name: 'Log out' }));
   expect(await screen.findByRole('heading', { name: 'Find a doctor' })).toBeTruthy();
   expect(screen.queryByText('Your appointment is booked')).toBeNull();
+});
+
+test('read-only showcase uses sample listings and disables account and booking actions', async () => {
+  vi.stubEnv('VITE_SHOWCASE_MODE', 'true');
+  const user = userEvent.setup();
+  render(<MemoryRouter><AuthProvider><App /></AuthProvider></MemoryRouter>);
+
+  expect(await screen.findByRole('heading', { name: 'Find a doctor' })).toBeTruthy();
+  expect(screen.getByText(/fictional sample data/i)).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'Log in' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'For doctors' })).toBeNull();
+
+  await user.click(screen.getByRole('button', { name: /General Physician/ }));
+  expect(screen.getByRole('button', { name: /Dr. Aisha Rahman/ })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Bookings disabled in showcase' }).disabled).toBe(true);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test('showcase opens a public read-only admin preview without an account', async () => {
+  vi.stubEnv('VITE_SHOWCASE_MODE', 'true');
+  render(
+    <MemoryRouter initialEntries={['/admin']}>
+      <AuthProvider><App /></AuthProvider>
+    </MemoryRouter>,
+  );
+
+  expect(await screen.findByRole('heading', { name: 'Admin portal preview' })).toBeTruthy();
+  expect(screen.getByText(/Sample information only/i)).toBeTruthy();
+  expect(fetch).not.toHaveBeenCalled();
 });

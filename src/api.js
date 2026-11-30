@@ -1,3 +1,6 @@
+import { isShowcaseMode, SHOWCASE_READ_ONLY_MESSAGE } from './showcase.js';
+import { demoExtraServices, demoServices, demoSpecialties, demoStaff, getDemoInfo } from './showcaseData.js';
+
 const TOKEN_KEY = 'bookeasy.token';
 
 let onUnauthorized = () => {};
@@ -9,10 +12,24 @@ export const tokenStore = {
   clear: () => localStorage.removeItem(TOKEN_KEY),
 };
 
+async function fetchResponse(url, options) {
+  try {
+    return await fetch(url, options);
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error(
+        'Unable to connect to BookEasy. Check your connection and try again.',
+        { cause: error },
+      );
+    }
+    throw error;
+  }
+}
+
 async function request(path, { method = 'GET', body } = {}) {
   const token = tokenStore.get();
   const isFormData = body instanceof FormData;
-  const res = await fetch(`/api${path}`, {
+  const res = await fetchResponse(`/api${path}`, {
     method,
     headers: { ...(!isFormData && { 'Content-Type': 'application/json' }), ...(token && { Authorization: `Bearer ${token}` }) },
     body: body === undefined ? undefined : isFormData ? body : JSON.stringify(body),
@@ -22,14 +39,24 @@ async function request(path, { method = 'GET', body } = {}) {
   try { data = await res.json(); } catch { /* non-JSON response */ }
   if (!res.ok) {
     if (res.status === 401 && token) onUnauthorized();
-    throw new Error(data?.error || 'Something went wrong. Please try again');
+    const fallbackError = res.status >= 500
+      ? 'BookEasy is temporarily unavailable. Please try again shortly.'
+      : 'Something went wrong. Please try again';
+    throw new Error(data?.error || fallbackError);
   }
   return data;
 }
 
+function liveRequest(path, options) {
+  if (isShowcaseMode()) return Promise.reject(new Error(SHOWCASE_READ_ONLY_MESSAGE));
+  return request(path, options);
+}
+
 async function documentPreview(path) {
   const token = tokenStore.get();
-  const res = await fetch(`/api${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  const res = await fetchResponse(`/api${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
   if (!res.ok) {
     let data = null;
     try { data = await res.json(); } catch { /* non-JSON response */ }
@@ -50,46 +77,50 @@ const qs = (params) => {
 };
 
 export const api = {
-  info: () => request('/info'),
-  specialties: () => request('/specialties'),
-  services: () => request('/services'),
-  extraServices: () => request('/extra-services'),
-  requestExtraService: (body) => request('/extra-service-requests', { method: 'POST', body }),
-  staff: () => request('/staff'),
-  register: (body) => request('/auth/register', { method: 'POST', body }),
-  registerDoctor: (body) => request('/auth/register-doctor', { method: 'POST', body }),
-  login: (body) => request('/auth/login', { method: 'POST', body }),
-  myAppointments: () => request('/appointments'),
-  book: (body) => request('/appointments', { method: 'POST', body }),
-  cancel: (id) => request(`/appointments/${id}/cancel`, { method: 'PATCH' }),
+  info: () => (isShowcaseMode() ? Promise.resolve(getDemoInfo()) : request('/info')),
+  specialties: () => (isShowcaseMode() ? Promise.resolve(demoSpecialties) : request('/specialties')),
+  services: () => (isShowcaseMode() ? Promise.resolve(demoServices) : request('/services')),
+  extraServices: () => (isShowcaseMode() ? Promise.resolve(demoExtraServices) : request('/extra-services')),
+  requestExtraService: (body) => liveRequest('/extra-service-requests', { method: 'POST', body }),
+  staff: () => (isShowcaseMode() ? Promise.resolve(demoStaff) : request('/staff')),
+  register: (body) => liveRequest('/auth/register', { method: 'POST', body }),
+  registerDoctor: (body) => liveRequest('/auth/register-doctor', { method: 'POST', body }),
+  login: (body) => liveRequest('/auth/login', { method: 'POST', body }),
+  myAppointments: () => liveRequest('/appointments'),
+  book: (body) => liveRequest('/appointments', { method: 'POST', body }),
+  cancel: (id) => liveRequest(`/appointments/${id}/cancel`, { method: 'PATCH' }),
   admin: {
-    stats: () => request('/admin/stats'),
-    commission: () => request('/admin/settings/commission'),
-    saveCommission: (commission_per_completed) => request('/admin/settings/commission', { method: 'PUT', body: { commission_per_completed } }),
-    appointments: (p) => request(`/admin/appointments${qs(p)}`),
-    setStatus: (id, status) => request(`/admin/appointments/${id}`, { method: 'PATCH', body: { status } }),
-    services: () => request('/admin/services'),
-    saveService: (id, body) => (id ? request(`/admin/services/${id}`, { method: 'PUT', body }) : request('/admin/services', { method: 'POST', body })),
-    extraServices: () => request('/admin/extra-services'),
+    stats: () => liveRequest('/admin/stats'),
+    commission: () => liveRequest('/admin/settings/commission'),
+    saveCommission: (commission_per_completed) => liveRequest('/admin/settings/commission', { method: 'PUT', body: { commission_per_completed } }),
+    appointments: (p) => liveRequest(`/admin/appointments${qs(p)}`),
+    setStatus: (id, status) => liveRequest(`/admin/appointments/${id}`, { method: 'PATCH', body: { status } }),
+    services: () => liveRequest('/admin/services'),
+    saveService: (id, body) => (id
+      ? liveRequest(`/admin/services/${id}`, { method: 'PUT', body })
+      : liveRequest('/admin/services', { method: 'POST', body })),
+    extraServices: () => liveRequest('/admin/extra-services'),
     saveExtraService: (id, body) => (id
-      ? request(`/admin/extra-services/${id}`, { method: 'PUT', body })
-      : request('/admin/extra-services', { method: 'POST', body })),
-    deleteExtraService: (id) => request(`/admin/extra-services/${id}`, { method: 'DELETE' }),
-    extraServiceRequests: () => request('/admin/extra-service-requests'),
-    setExtraServiceRequestStatus: (id, status) => request(`/admin/extra-service-requests/${id}`, { method: 'PATCH', body: { status } }),
-    doctorApplications: () => request('/admin/doctor-applications'),
-    setDoctorApplicationStatus: (id, status) => request(`/admin/doctor-applications/${id}/status`, { method: 'PATCH', body: { status } }),
-    previewDoctorDocument: (id, type) => documentPreview(`/admin/doctor-applications/${id}/documents/${type}`),
+      ? liveRequest(`/admin/extra-services/${id}`, { method: 'PUT', body })
+      : liveRequest('/admin/extra-services', { method: 'POST', body })),
+    deleteExtraService: (id) => liveRequest(`/admin/extra-services/${id}`, { method: 'DELETE' }),
+    extraServiceRequests: () => liveRequest('/admin/extra-service-requests'),
+    setExtraServiceRequestStatus: (id, status) => liveRequest(`/admin/extra-service-requests/${id}`, { method: 'PATCH', body: { status } }),
+    doctorApplications: () => liveRequest('/admin/doctor-applications'),
+    setDoctorApplicationStatus: (id, status) => liveRequest(`/admin/doctor-applications/${id}/status`, { method: 'PATCH', body: { status } }),
+    previewDoctorDocument: (id, type) => (isShowcaseMode()
+      ? Promise.reject(new Error(SHOWCASE_READ_ONLY_MESSAGE))
+      : documentPreview(`/admin/doctor-applications/${id}/documents/${type}`)),
   },
   doctor: {
-    profile: () => request('/doctor/profile'),
-    saveProfile: (body) => request('/doctor/profile', { method: 'PUT', body }),
-    services: () => request('/doctor/services'),
+    profile: () => liveRequest('/doctor/profile'),
+    saveProfile: (body) => liveRequest('/doctor/profile', { method: 'PUT', body }),
+    services: () => liveRequest('/doctor/services'),
     saveService: (id, body) => (id
-      ? request(`/doctor/services/${id}`, { method: 'PUT', body })
-      : request('/doctor/services', { method: 'POST', body })),
-    deleteService: (id) => request(`/doctor/services/${id}`, { method: 'DELETE' }),
-    appointments: (page = 1) => request(`/doctor/appointments${qs({ page })}`),
-    complete: (id) => request(`/doctor/appointments/${id}/complete`, { method: 'PATCH' }),
+      ? liveRequest(`/doctor/services/${id}`, { method: 'PUT', body })
+      : liveRequest('/doctor/services', { method: 'POST', body })),
+    deleteService: (id) => liveRequest(`/doctor/services/${id}`, { method: 'DELETE' }),
+    appointments: (page = 1) => liveRequest(`/doctor/appointments${qs({ page })}`),
+    complete: (id) => liveRequest(`/doctor/appointments/${id}/complete`, { method: 'PATCH' }),
   },
 };

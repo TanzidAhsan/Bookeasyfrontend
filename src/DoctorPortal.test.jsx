@@ -147,6 +147,34 @@ test('doctor can assign different appointment services to different chambers', a
   expect(JSON.parse(saveCall[1].body).chambers.map((chamber) => chamber.service_ids)).toEqual([[1, 2], [2]]);
 });
 
+test('changing one weekday leaves other chamber hours unchanged', async () => {
+  doctorProfile = {
+    ...doctorProfile,
+    chambers: [{
+      id: 5,
+      name: 'Main chamber',
+      address: '12 Health Street',
+      is_primary: true,
+      active: true,
+      service_ids: [],
+      hours: [
+        { weekday: 0, start_time: '09:00', end_time: '12:00' },
+        { weekday: 1, start_time: '13:00', end_time: '17:00' },
+      ],
+    }],
+  };
+  const user = userEvent.setup();
+  render(<MemoryRouter><AuthProvider><DoctorPortal /></AuthProvider></MemoryRouter>);
+
+  await user.click(await screen.findByRole('checkbox', { name: 'Monday' }));
+  await user.click(screen.getByRole('button', { name: 'Save profile and availability' }));
+
+  const saveCall = fetch.mock.calls.find(([url, options]) => url === '/api/doctor/profile' && options.method === 'PUT');
+  expect(JSON.parse(saveCall[1].body).chambers[0].hours).toEqual([
+    { weekday: 0, start_time: '09:00', end_time: '12:00' },
+  ]);
+});
+
 test('doctor can create a priced appointment service in the portal', async () => {
   const user = userEvent.setup();
   render(<MemoryRouter><AuthProvider><DoctorPortal /></AuthProvider></MemoryRouter>);

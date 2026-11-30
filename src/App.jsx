@@ -13,6 +13,9 @@ import AdminExtraServiceRequests from './pages/admin/AdminExtraServiceRequests.j
 import AdminDoctorApplications from './pages/admin/AdminDoctorApplications.jsx';
 import DoctorPortal from './pages/DoctorPortal.jsx';
 import ExtraServices from './pages/ExtraServices.jsx';
+import { isShowcaseMode } from './showcase.js';
+import DoctorShowcase from './pages/DoctorShowcase.jsx';
+import AdminShowcase from './pages/AdminShowcase.jsx';
 
 function RequireAuth({ role, children }) {
   const { user } = useAuth();
@@ -25,6 +28,7 @@ function RequireAuth({ role, children }) {
 function Nav() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const showcaseMode = isShowcaseMode();
   return (
     <header className="site-nav">
       <div className="nav-inner">
@@ -39,12 +43,23 @@ function Nav() {
         <nav className="nav-links" aria-label="Main">
           <NavLink to="/" end>Find a doctor</NavLink>
           <NavLink to="/extra-services">Extra services</NavLink>
-          {user?.role === 'customer' && <NavLink to="/appointments">My appointments</NavLink>}
-          {user?.role === 'admin' && <NavLink to="/admin">Admin</NavLink>}
-          {user?.role === 'doctor' && <NavLink to="/doctor">Doctor portal</NavLink>}
+          {showcaseMode ? (
+            <>
+              <NavLink to="/doctor">Doctor portal preview</NavLink>
+              <NavLink to="/admin">Admin portal preview</NavLink>
+            </>
+          ) : (
+            <>
+              {user?.role === 'customer' && <NavLink to="/appointments">My appointments</NavLink>}
+              {user?.role === 'admin' && <NavLink to="/admin">Admin</NavLink>}
+              {user?.role === 'doctor' && <NavLink to="/doctor">Doctor portal</NavLink>}
+            </>
+          )}
         </nav>
         <div className="nav-user">
-          {user ? (
+          {showcaseMode ? (
+            <span className="showcase-nav-badge">Showcase</span>
+          ) : user ? (
             <>
               <span className="nav-user-name">{user.name}</span>
               <button className="btn ghost" onClick={() => { logout(); navigate('/'); }}>Log out</button>
@@ -62,26 +77,42 @@ function Nav() {
 }
 
 export default function App() {
+  const showcaseMode = isShowcaseMode();
+
   return (
     <>
       <Nav />
       <main className="container">
+        {showcaseMode && (
+          <div className="showcase-banner" role="note">
+            <strong>Read-only showcase.</strong> Listings and portal previews use fictional sample data. Logins, bookings, and service requests are disabled; nothing is submitted.
+          </div>
+        )}
         <Routes>
           <Route path="/" element={<Book />} />
           <Route path="/extra-services" element={<ExtraServices />} />
-          <Route path="/login" element={<AuthPage mode="login" />} />
-          <Route path="/register" element={<AuthPage mode="register" />} />
-          <Route path="/doctor/register" element={<DoctorRegisterPage />} />
-          <Route path="/appointments" element={<RequireAuth role="customer"><MyAppointments /></RequireAuth>} />
-          <Route path="/doctor" element={<RequireAuth role="doctor"><DoctorPortal /></RequireAuth>} />
-          <Route path="/admin" element={<RequireAuth role="admin"><AdminLayout /></RequireAuth>}>
-            <Route index element={<Dashboard />} />
-            <Route path="appointments" element={<AdminAppointments />} />
-            <Route path="services" element={<AdminServices />} />
-            <Route path="extra-services" element={<AdminExtraServices />} />
-            <Route path="extra-service-requests" element={<AdminExtraServiceRequests />} />
-            <Route path="doctor-applications" element={<AdminDoctorApplications />} />
-          </Route>
+          <Route path="/login" element={showcaseMode ? <Navigate to="/" replace /> : <AuthPage mode="login" />} />
+          <Route path="/register" element={showcaseMode ? <Navigate to="/" replace /> : <AuthPage mode="register" />} />
+          <Route path="/doctor/register" element={showcaseMode ? <Navigate to="/" replace /> : <DoctorRegisterPage />} />
+          <Route path="/appointments" element={showcaseMode ? <Navigate to="/" replace /> : <RequireAuth role="customer"><MyAppointments /></RequireAuth>} />
+          {showcaseMode ? (
+            <>
+              <Route path="/doctor/*" element={<DoctorShowcase />} />
+              <Route path="/admin/*" element={<AdminShowcase />} />
+            </>
+          ) : (
+            <>
+              <Route path="/doctor" element={<RequireAuth role="doctor"><DoctorPortal /></RequireAuth>} />
+              <Route path="/admin" element={<RequireAuth role="admin"><AdminLayout /></RequireAuth>}>
+                <Route index element={<Dashboard />} />
+                <Route path="appointments" element={<AdminAppointments />} />
+                <Route path="services" element={<AdminServices />} />
+                <Route path="extra-services" element={<AdminExtraServices />} />
+                <Route path="extra-service-requests" element={<AdminExtraServiceRequests />} />
+                <Route path="doctor-applications" element={<AdminDoctorApplications />} />
+              </Route>
+            </>
+          )}
           <Route path="*" element={<p className="empty">Page not found. <Link to="/">Back to booking</Link></p>} />
         </Routes>
       </main>
@@ -99,7 +130,12 @@ export default function App() {
           <div className="footer-links">
             <Link to="/">Find a doctor</Link>
             <Link to="/extra-services">Extra services</Link>
-            <Link to="/doctor/register">For doctors</Link>
+            {showcaseMode ? (
+              <>
+                <Link to="/doctor">Doctor portal preview</Link>
+                <Link to="/admin">Admin portal preview</Link>
+              </>
+            ) : <Link to="/doctor/register">For doctors</Link>}
           </div>
           <small>© {new Date().getFullYear()} BookEasy</small>
         </div>

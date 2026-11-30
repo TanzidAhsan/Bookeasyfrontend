@@ -4,9 +4,9 @@ import { useLoad } from '../lib.js';
 import { formatDate, formatMoney, formatTime, WEEKDAYS } from '../format.js';
 import { Empty, ErrorNote, Loading, StatusBadge } from '../components.jsx';
 
-function profileForm(profile) {
-  const hoursFor = (hours = []) => WEEKDAYS.map((_, weekday) => {
-    const saved = hours.find((entry) => entry.weekday === weekday);
+function hoursForForm(savedHours = []) {
+  return WEEKDAYS.map((_, weekday) => {
+    const saved = savedHours.find((entry) => entry.weekday === weekday);
     return {
       weekday,
       open: !!saved,
@@ -14,6 +14,9 @@ function profileForm(profile) {
       end_time: saved?.end_time || '17:00',
     };
   });
+}
+
+function profileForm(profile) {
   return {
     name: profile.name,
     title: profile.title || '',
@@ -21,10 +24,91 @@ function profileForm(profile) {
     qualifications: profile.qualifications || '',
     experience_years: profile.experience_years ?? 0,
     service_ids: profile.service_ids || [],
-    chambers: (profile.chambers || []).map((chamber) => ({
-      ...chamber,
-      service_ids: chamber.service_ids || profile.service_ids || [],
-      hours: hoursFor(chamber.hours),
+    chambers: (profile.chambers || []).map((chamber) => {
+      const serviceIds = chamber.service_ids || profile.service_ids || [];
+      return {
+        ...chamber,
+        service_ids: serviceIds,
+        hours: hoursForForm(chamber.hours),
+      };
+    }),
+  };
+}
+
+function emptyWeeklyHours() {
+  return WEEKDAYS.map((_, weekday) => ({
+    weekday,
+    open: false,
+    start_time: '09:00',
+    end_time: '17:00',
+  }));
+}
+
+function createChamber(number, isPrimary, serviceIds) {
+  return {
+    name: `Chamber ${number}`,
+    address: '',
+    is_primary: isPrimary,
+    active: true,
+    service_ids: [...serviceIds],
+    hours: emptyWeeklyHours(),
+  };
+}
+
+// An active doctor needs one active primary chamber.
+function setChamberAvailability(chambers, selectedIndex, isActive) {
+  const updatedChambers = chambers.map((chamber, index) => {
+    if (index === selectedIndex) {
+      return {
+        ...chamber,
+        active: isActive,
+        is_primary: isActive ? chamber.is_primary : false,
+      };
+    }
+
+    return chamber;
+  });
+
+  const hasActivePrimary = updatedChambers.some((chamber) => chamber.active && chamber.is_primary);
+  if (isActive && !hasActivePrimary) {
+    return updatedChambers.map((chamber, index) => (
+      index === selectedIndex ? { ...chamber, is_primary: true } : chamber
+    ));
+  }
+
+  const wasPrimary = chambers[selectedIndex].is_primary;
+  if (!isActive && wasPrimary) {
+    const nextPrimaryIndex = updatedChambers.findIndex((chamber) => chamber.active);
+    if (nextPrimaryIndex !== -1) {
+      return updatedChambers.map((chamber, index) => (
+        index === nextPrimaryIndex ? { ...chamber, is_primary: true } : chamber
+      ));
+    }
+  }
+
+  return updatedChambers;
+}
+
+function profilePayload(form) {
+  return {
+    name: form.name,
+    title: form.title,
+    bio: form.bio,
+    qualifications: form.qualifications,
+    experience_years: Number(form.experience_years),
+    service_ids: form.service_ids,
+    chambers: form.chambers.map((chamber) => ({
+      id: chamber.id,
+      name: chamber.name,
+      address: chamber.address,
+      is_primary: chamber.is_primary,
+      active: chamber.active,
+      service_ids: chamber.service_ids,
+      hours: chamber.active
+        ? chamber.hours
+          .filter((entry) => entry.open)
+          .map(({ weekday, start_time, end_time }) => ({ weekday, start_time, end_time }))
+        : [],
     })),
   };
 }
@@ -37,33 +121,38 @@ function DoctorProfileSetup({ data, onSaved }) {
 
   useEffect(() => setForm(profileForm(data.profile)), [data.profile]);
 
-  function setField(name, value) {
+  function updateProfileField(name, value) {
     setForm((current) => ({ ...current, [name]: value }));
     setSaved(false);
   }
 
-  function setChamber(index, changes) {
+  function updateChamber(index, changes) {
     setForm((current) => ({
       ...current,
-      chambers: current.chambers.map((chamber, rowIndex) => {
-        if (rowIndex === index) return { ...chamber, ...changes };
-        return changes.is_primary ? { ...chamber, is_primary: false } : chamber;
+      chambers: current.chambers.map((chamber, chamberIndex) => {
+        if (chamberIndex === index) return { ...chamber, ...changes };
+        if (changes.is_primary) return { ...chamber, is_primary: false };
+        return chamber;
       }),
     }));
     setSaved(false);
   }
 
-  function setChamberHour(chamberIndex, hourIndex, changes) {
+  function updateChamberHour(chamberIndex, selectedHourIndex, changes) {
     setForm((current) => ({
       ...current,
-      chambers: current.chambers.map((chamber, rowIndex) => rowIndex === chamberIndex
-        ? { ...chamber, hours: chamber.hours.map((hour, index) => index === hourIndex ? { ...hour, ...changes } : hour) }
-        : chamber),
+      chambers: current.chambers.map((chamber, index) => {
+        if (index !== chamberIndex) return chamber;
+        const hours = chamber.hours.map((hour, hourIndex) => (
+          hourIndex === selectedHourIndex ? { ...hour, ...changes } : hour
+        ));
+        return { ...chamber, hours };
+      }),
     }));
     setSaved(false);
   }
 
-  function setChamberService(chamberIndex, serviceId, selected) {
+  function updateChamberService(chamberIndex, serviceId, selected) {
     setForm((current) => ({
       ...current,
       chambers: current.chambers.map((chamber, index) => {
@@ -79,38 +168,23 @@ function DoctorProfileSetup({ data, onSaved }) {
 
   function addChamber() {
     setForm((current) => {
-      const hasPrimary = current.chambers.some((chamber) => chamber.active && chamber.is_primary);
+      const hasActivePrimary = current.chambers.some((chamber) => chamber.active && chamber.is_primary);
       return {
         ...current,
-        chambers: [...current.chambers, {
-          name: `Chamber ${current.chambers.length + 1}`,
-          address: '',
-          is_primary: !hasPrimary,
-          active: true,
-          service_ids: [...current.service_ids],
-          hours: WEEKDAYS.map((_, weekday) => ({
-            weekday, open: false, start_time: '09:00', end_time: '17:00',
-          })),
-        }],
+        chambers: [
+          ...current.chambers,
+          createChamber(current.chambers.length + 1, !hasActivePrimary, current.service_ids),
+        ],
       };
     });
     setSaved(false);
   }
 
-  function toggleChamber(index, active) {
-    setForm((current) => {
-      const chambers = current.chambers.map((chamber, chamberIndex) => (
-        chamberIndex === index ? { ...chamber, active, is_primary: active ? chamber.is_primary : false } : chamber
-      ));
-      if (active && !chambers.some((chamber) => chamber.active && chamber.is_primary)) {
-        chambers[index].is_primary = true;
-      }
-      if (!active && current.chambers[index].is_primary) {
-        const next = chambers.find((chamber) => chamber.active);
-        if (next) next.is_primary = true;
-      }
-      return { ...current, chambers };
-    });
+  function toggleChamber(index, isActive) {
+    setForm((current) => ({
+      ...current,
+      chambers: setChamberAvailability(current.chambers, index, isActive),
+    }));
     setSaved(false);
   }
 
@@ -120,26 +194,7 @@ function DoctorProfileSetup({ data, onSaved }) {
     setSaved(false);
     setBusy(true);
     try {
-      await api.doctor.saveProfile({
-        name: form.name,
-        title: form.title,
-        bio: form.bio,
-        qualifications: form.qualifications,
-        experience_years: Number(form.experience_years),
-        service_ids: form.service_ids,
-        chambers: form.chambers.map((chamber) => ({
-          id: chamber.id,
-          name: chamber.name,
-          address: chamber.address,
-          is_primary: chamber.is_primary,
-          active: chamber.active,
-          service_ids: chamber.service_ids,
-          hours: chamber.active
-            ? chamber.hours.filter((entry) => entry.open)
-              .map(({ weekday, start_time, end_time }) => ({ weekday, start_time, end_time }))
-            : [],
-        })),
-      });
+      await api.doctor.saveProfile(profilePayload(form));
       setSaved(true);
       onSaved();
     } catch (requestError) {
@@ -156,19 +211,58 @@ function DoctorProfileSetup({ data, onSaved }) {
         <p className="muted">Choose your specialty and manage each chamber and its weekly availability. Admin verifies your application but does not manage your schedule.</p>
       </div>
       <div className="row">
-        <label className="field">Display name<input value={form.name} onChange={(event) => setField('name', event.target.value)} maxLength={100} required /></label>
+        <label className="field">
+          Display name
+          <input
+            value={form.name}
+            onChange={(event) => updateProfileField('name', event.target.value)}
+            maxLength={100}
+            required
+          />
+        </label>
         <label className="field">Specialty
-          <select value={form.title} onChange={(event) => setField('title', event.target.value)} required>
+          <select
+            value={form.title}
+            onChange={(event) => updateProfileField('title', event.target.value)}
+            required
+          >
             <option value="" disabled>Choose your specialty</option>
             {data.specialties.map((specialty) => <option key={specialty} value={specialty}>{specialty}</option>)}
           </select>
         </label>
       </div>
-      <label className="field">Qualifications<input value={form.qualifications} onChange={(event) => setField('qualifications', event.target.value)} maxLength={500} required /></label>
+      <label className="field">
+        Qualifications
+        <input
+          value={form.qualifications}
+          onChange={(event) => updateProfileField('qualifications', event.target.value)}
+          maxLength={500}
+          required
+        />
+      </label>
       <div className="row">
-        <label className="field">Years of experience<input type="number" min="0" max="80" value={form.experience_years} onChange={(event) => setField('experience_years', event.target.value)} required /></label>
+        <label className="field">
+          Years of experience
+          <input
+            type="number"
+            min="0"
+            max="80"
+            value={form.experience_years}
+            onChange={(event) => updateProfileField('experience_years', event.target.value)}
+            required
+          />
+        </label>
       </div>
-      <label className="field">Professional biography<textarea value={form.bio} onChange={(event) => setField('bio', event.target.value)} maxLength={1000} rows={4} required /></label>
+      <label className="field">
+        Professional biography
+        <textarea
+          value={form.bio}
+          onChange={(event) => updateProfileField('bio', event.target.value)}
+          maxLength={1000}
+          rows={4}
+          required
+        />
+      </label>
       <section className="form-grid">
         <div className="row">
           <h3>Chambers and hours</h3>
@@ -180,16 +274,16 @@ function DoctorProfileSetup({ data, onSaved }) {
             <legend>{chamber.name || `Chamber ${chamberIndex + 1}`}</legend>
             <div className="row">
               <label className="field">Chamber name
-                <input value={chamber.name} onChange={(event) => setChamber(chamberIndex, { name: event.target.value })} maxLength={100} required={chamber.active} />
+                <input value={chamber.name} onChange={(event) => updateChamber(chamberIndex, { name: event.target.value })} maxLength={100} required={chamber.active} />
               </label>
               <label className="field">Address
-                <input value={chamber.address} onChange={(event) => setChamber(chamberIndex, { address: event.target.value })} maxLength={255} required={chamber.active} />
+                <input value={chamber.address} onChange={(event) => updateChamber(chamberIndex, { address: event.target.value })} maxLength={255} required={chamber.active} />
               </label>
             </div>
             <div className="row">
               <label className="check"><input type="checkbox" checked={chamber.active} onChange={(event) => toggleChamber(chamberIndex, event.target.checked)} /> Accept bookings at this chamber</label>
               {chamber.active && (
-                <label className="check"><input type="radio" name="primary-chamber" checked={chamber.is_primary} onChange={() => setChamber(chamberIndex, { is_primary: true })} /> Primary chamber</label>
+                <label className="check"><input type="radio" name="primary-chamber" checked={chamber.is_primary} onChange={() => updateChamber(chamberIndex, { is_primary: true })} /> Primary chamber</label>
               )}
             </div>
             {chamber.active && (
@@ -203,7 +297,7 @@ function DoctorProfileSetup({ data, onSaved }) {
                           type="checkbox"
                           aria-label={`${service.name} at ${chamber.name}`}
                           checked={chamber.service_ids.includes(service.id)}
-                          onChange={(event) => setChamberService(chamberIndex, service.id, event.target.checked)}
+                          onChange={(event) => updateChamberService(chamberIndex, service.id, event.target.checked)}
                         />
                         {service.name}
                       </label>
@@ -217,12 +311,12 @@ function DoctorProfileSetup({ data, onSaved }) {
                 <strong>Weekly hours</strong>
                 {chamber.hours.map((entry, hourIndex) => (
                   <div className="hours-row" key={entry.weekday}>
-                    <label className="check"><input type="checkbox" checked={entry.open} onChange={(event) => setChamberHour(chamberIndex, hourIndex, { open: event.target.checked })} /> {WEEKDAYS[entry.weekday]}</label>
+                    <label className="check"><input type="checkbox" checked={entry.open} onChange={(event) => updateChamberHour(chamberIndex, hourIndex, { open: event.target.checked })} /> {WEEKDAYS[entry.weekday]}</label>
                     {entry.open ? (
                       <>
-                        <input type="time" aria-label={`${chamber.name} ${WEEKDAYS[entry.weekday]} start`} value={entry.start_time} onChange={(event) => setChamberHour(chamberIndex, hourIndex, { start_time: event.target.value })} required />
+                        <input type="time" aria-label={`${chamber.name} ${WEEKDAYS[entry.weekday]} start`} value={entry.start_time} onChange={(event) => updateChamberHour(chamberIndex, hourIndex, { start_time: event.target.value })} required />
                         <span className="muted hours-separator">to</span>
-                        <input type="time" aria-label={`${chamber.name} ${WEEKDAYS[entry.weekday]} end`} value={entry.end_time} onChange={(event) => setChamberHour(chamberIndex, hourIndex, { end_time: event.target.value })} required />
+                        <input type="time" aria-label={`${chamber.name} ${WEEKDAYS[entry.weekday]} end`} value={entry.end_time} onChange={(event) => updateChamberHour(chamberIndex, hourIndex, { end_time: event.target.value })} required />
                       </>
                     ) : <span className="muted hours-closed">Closed</span>}
                   </div>
@@ -247,10 +341,12 @@ function DoctorServicesSetup({ onSaved }) {
   const [form, setForm] = useState(null);
   const [formError, setFormError] = useState('');
 
-  const set = (key) => (event) => setForm({
-    ...form,
-    [key]: event.target.type === 'checkbox' ? event.target.checked : event.target.value,
-  });
+  function updateServiceField(key, event) {
+    const value = event.target.type === 'checkbox'
+      ? event.target.checked
+      : event.target.value;
+    setForm((current) => ({ ...current, [key]: value }));
+  }
 
   async function save(event) {
     event.preventDefault();
@@ -294,10 +390,43 @@ function DoctorServicesSetup({ onSaved }) {
       {form && (
         <form className="form-grid" onSubmit={save}>
           <h3>{form.id ? 'Edit appointment service' : 'New appointment service'}</h3>
-          <label className="field">Service name<input value={form.name} onChange={set('name')} maxLength={100} required /></label>
-          <label className="field">Description<textarea rows={2} value={form.description} onChange={set('description')} maxLength={500} /></label>
-          <label className="field">Price<input type="number" min={0} step="0.01" value={form.price} onChange={set('price')} required /></label>
-          <label className="check"><input type="checkbox" checked={form.active} onChange={set('active')} /> Available to patients</label>
+          <label className="field">
+            Service name
+            <input
+              value={form.name}
+              onChange={(event) => updateServiceField('name', event)}
+              maxLength={100}
+              required
+            />
+          </label>
+          <label className="field">
+            Description
+            <textarea
+              rows={2}
+              value={form.description}
+              onChange={(event) => updateServiceField('description', event)}
+              maxLength={500}
+            />
+          </label>
+          <label className="field">
+            Price
+            <input
+              type="number"
+              min={0}
+              step="0.01"
+              value={form.price}
+              onChange={(event) => updateServiceField('price', event)}
+              required
+            />
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={form.active}
+              onChange={(event) => updateServiceField('active', event)}
+            />
+            Available to patients
+          </label>
           <ErrorNote>{formError}</ErrorNote>
           <div className="row">
             <button className="btn">Save appointment service</button>

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api, setUnauthorizedHandler, tokenStore } from './api.js';
+import { isShowcaseMode, SHOWCASE_READ_ONLY_MESSAGE } from './showcase.js';
 
 const AuthContext = createContext(null);
 const USER_KEY = 'bookeasy.user';
@@ -13,7 +14,7 @@ function readUser() {
 }
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(readUser);
+  const [user, setUser] = useState(() => (isShowcaseMode() ? null : readUser()));
 
   const logout = useCallback(() => {
     tokenStore.clear();
@@ -24,6 +25,7 @@ export function AuthProvider({ children }) {
   useEffect(() => setUnauthorizedHandler(logout), [logout]);
 
   const accept = ({ user: u, token }) => {
+    if (isShowcaseMode()) throw new Error(SHOWCASE_READ_ONLY_MESSAGE);
     tokenStore.set(token);
     localStorage.setItem(USER_KEY, JSON.stringify(u));
     setUser(u);

@@ -5,10 +5,12 @@ import { useAuth } from '../auth.jsx';
 import { Empty, ErrorNote, Loading } from '../components.jsx';
 import { formatMoney } from '../format.js';
 import { useLoad } from '../lib.js';
+import { isShowcaseMode } from '../showcase.js';
 
 export default function ExtraServices() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const showcaseMode = isShowcaseMode();
   const { data: services, error: loadError, loading } = useLoad(() => api.extraServices(), []);
   const [selected, setSelected] = useState(null);
   const [message, setMessage] = useState('');
@@ -17,6 +19,7 @@ export default function ExtraServices() {
   const [submitting, setSubmitting] = useState(false);
 
   function requestService(service) {
+    if (showcaseMode) return;
     if (!user) {
       navigate('/login', { state: { from: '/extra-services' } });
       return;
@@ -51,8 +54,16 @@ export default function ExtraServices() {
     <div className="stack">
       <header>
         <h1>Extra services</h1>
-        <p className="muted">Explore services offered by the admin, such as physical therapy and dietitian support. These are separate from doctor appointments.</p>
-        <p className="muted">Prices are shown below. Requesting a service does not book an appointment; the admin will contact you to coordinate the service and payment.</p>
+        <p className="muted">
+          {showcaseMode
+            ? 'Explore sample services such as physical therapy and dietitian support. These are examples, not live offers.'
+            : 'Explore services offered by the admin, such as physical therapy and dietitian support. These are separate from doctor appointments.'}
+        </p>
+        <p className="muted">
+          {showcaseMode
+            ? 'Sample prices are shown for preview only. No service requests or payments are accepted.'
+            : 'Prices are shown below. Requesting a service does not book an appointment; the admin will contact you to coordinate the service and payment.'}
+        </p>
       </header>
 
       {success && <p className="badge completed" role="status">{success}</p>}
@@ -68,10 +79,10 @@ export default function ExtraServices() {
               <button
                 type="button"
                 className="btn"
-                disabled={user && user.role !== 'customer'}
+                disabled={showcaseMode || (user && user.role !== 'customer')}
                 onClick={() => requestService(service)}
               >
-                {!user ? 'Log in to request' : user.role === 'customer' ? 'Request this service' : 'Patient account required'}
+                {showcaseMode ? 'Unavailable in showcase' : !user ? 'Log in to request' : user.role === 'customer' ? 'Request this service' : 'Patient account required'}
               </button>
             </article>
           ))}

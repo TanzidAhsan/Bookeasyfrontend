@@ -22,7 +22,7 @@ beforeEach(() => {
     return json({ error: 'not found' }, 404);
   }));
 });
-afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 test('patient requests a standalone add-on without creating an appointment', async () => {
   const user = userEvent.setup();
@@ -37,4 +37,17 @@ test('patient requests a standalone add-on without creating an appointment', asy
   await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/admin will contact you/i));
   expect(submitted).toEqual({ extra_service_id: 2, message: 'Please call me' });
   expect(fetch).not.toHaveBeenCalledWith('/api/appointments', expect.anything());
+});
+
+test('showcase services are visible but cannot be requested', async () => {
+  vi.stubEnv('VITE_SHOWCASE_MODE', 'true');
+  render(<MemoryRouter><AuthProvider><ExtraServices /></AuthProvider></MemoryRouter>);
+
+  expect(await screen.findByRole('heading', { name: 'Extra services' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Physical Therapy' })).toBeTruthy();
+  const requestButtons = screen.getAllByRole('button', { name: 'Unavailable in showcase' });
+  expect(requestButtons).toHaveLength(3);
+  expect(requestButtons.every((button) => button.disabled)).toBe(true);
+  expect(screen.queryByLabelText('Details for the admin (optional)')).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
 });
